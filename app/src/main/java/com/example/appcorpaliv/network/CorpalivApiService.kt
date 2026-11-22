@@ -24,3 +24,14 @@ interface VinculacionApiService {
     @DELETE("api/solicitudes/{id}")
     suspend fun eliminarSolicitud(@Path("id") id: Long): Response<Unit>
 }
+
+interface DonacionesApiService {
+    @GET("api/donaciones")
+    suspend fun listarDonaciones(): Response<List<DonacionDto>>
+
+    @GET("api/donaciones/total-recaudado")
+    suspend fun obtenerTotalRecaudado(): Response<Int>
+
+    @POST("api/donaciones")
+    suspend fun registrarDonacion(@Body donacion: DonacionDto): Response<DonacionDto>
+}

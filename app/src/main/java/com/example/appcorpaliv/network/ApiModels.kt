@@ -19,3 +19,16 @@ data class SolicitudColaboracionDto(
     val estado: String? = "RECIBIDA",
     val fechaCreacion: String? = null
 )
+
+data class DonacionDto(
+    val id: Long? = null,
+    val nombreDonante: String,
+    val email: String,
+    val telefono: String? = null,
+    val monto: Int,
+    val metodoPago: String, // "TARJETA" o "TRANSFERENCIA"
+    val ultimos4Digitos: String? = null,
+    val mensaje: String? = null,
+    val estado: String? = null,
+    val fechaCreacion: String? = null
+)

@@ -11,11 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,12 +21,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.appcorpaliv.network.DonacionDto
 import com.example.appcorpaliv.network.RetrofitClient
-import com.example.appcorpaliv.network.SolicitudColaboracionDto
 import com.example.appcorpaliv.util.NetworkUtils
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,22 +39,35 @@ fun DonacionesScreen(
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
+    // Montos
     val montosRapidos = listOf("5000", "10000", "20000")
     var montoSeleccionado by remember { mutableStateOf("10000") }
     var montoPersonalizado by remember { mutableStateOf("") }
 
+    // Datos del donante
     var nombreDonante by remember { mutableStateOf("") }
     var emailDonante by remember { mutableStateOf("") }
     var telefonoDonante by remember { mutableStateOf("") }
     var mensajeApoyo by remember { mutableStateOf("") }
 
+    // Método de pago: "TARJETA" o "TRANSFERENCIA"
+    var metodoPago by remember { mutableStateOf("TARJETA") }
+
+    // Campos de tarjeta
+    var numeroTarjeta by remember { mutableStateOf("") }
+    var titularTarjeta by remember { mutableStateOf("") }
+    var fechaExpiracion by remember { mutableStateOf("") } // Formato MMAA (4 dígitos)
+    var cvv by remember { mutableStateOf("") }
+
+    // Estados de envío
     var enviando by remember { mutableStateOf(false) }
-    var idDonacionCreada by remember { mutableStateOf<Long?>(null) }
+    var donacionConfirmada by remember { mutableStateOf<DonacionDto?>(null) }
     var tieneInternet by remember { mutableStateOf(true) }
 
     val montoFinal = if (montoSeleccionado == "OTRO") montoPersonalizado else montoSeleccionado
+    val montoInt = montoFinal.toIntOrNull() ?: 0
 
-    // Validaciones
+    // --- VALIDACIONES GENERALES ---
     val emailValido = emailDonante.isNotBlank() &&
             Patterns.EMAIL_ADDRESS.matcher(emailDonante.trim()).matches()
     val mostrarErrorEmail = emailDonante.isNotBlank() && !emailValido
@@ -64,13 +75,41 @@ fun DonacionesScreen(
     val telefonoValido = telefonoDonante.isBlank() || telefonoDonante.length >= 8
     val mostrarErrorTelefono = telefonoDonante.isNotBlank() && !telefonoValido
 
+    // --- VALIDACIONES DE TARJETA ---
+    val tarjetaLimpia = numeroTarjeta.filter { it.isDigit() }
+    val tarjetaValida = tarjetaLimpia.length == 16 && esTarjetaValidaLuhn(tarjetaLimpia)
+    val mostrarErrorTarjeta = tarjetaLimpia.isNotEmpty() && !tarjetaValida
+
+    val marcaTarjeta = when {
+        tarjetaLimpia.startsWith("4") -> "Visa"
+        tarjetaLimpia.take(2).toIntOrNull() in 51..55 -> "Mastercard"
+        tarjetaLimpia.startsWith("34") || tarjetaLimpia.startsWith("37") -> "Amex"
+        else -> ""
+    }
+
+    val titularValido = titularTarjeta.trim().length >= 3
+    val mostrarErrorTitular = titularTarjeta.isNotEmpty() && !titularValido
+
+    val fechaValida = fechaExpiracion.length == 4 && esFechaExpiracionVigente(fechaExpiracion)
+    val mostrarErrorFecha = fechaExpiracion.isNotEmpty() && !fechaValida
+
+    val cvvValido = cvv.length in 3..4
+    val mostrarErrorCvv = cvv.isNotEmpty() && !cvvValido
+
+    val datosTarjetaCompletos = if (metodoPago == "TARJETA") {
+        tarjetaValida && titularValido && fechaValida && cvvValido
+    } else {
+        true
+    }
+
     val formularioValido = nombreDonante.trim().length >= 3 &&
             emailValido &&
             telefonoValido &&
-            montoFinal.isNotBlank() && (montoFinal.toIntOrNull() ?: 0) > 0
+            montoInt > 0 &&
+            datosTarjetaCompletos
 
-    // Diálogo de confirmación con los datos de transferencia
-    if (idDonacionCreada != null) {
+    // Diálogo de comprobante
+    donacionConfirmada?.let { donacion ->
         AlertDialog(
             onDismissRequest = { },
             icon = {
@@ -78,36 +117,42 @@ fun DonacionesScreen(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(42.dp)
                 )
             },
             title = {
                 Text(
-                    text = "¡Gracias por tu aporte!",
+                    text = if (donacion.metodoPago == "TARJETA") "¡Pago Aprobado!" else "¡Compromiso Registrado!",
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Tu compromiso de donación por $$montoFinal CLP quedó registrado (ID: #$idDonacionCreada). Enviaremos el comprobante a ${emailDonante.trim()}."
-                    )
-                    Text(
-                        text = "Para completarlo, realiza la transferencia a:\n" +
-                                "• Banco: BancoEstado\n" +
-                                "• Tipo: Cuenta Corriente\n" +
-                                "• N° Cuenta: 000-12345678\n" +
-                                "• RUT: 65.123.456-7\n" +
-                                "• Correo: donaciones@corpaliv.cl",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (donacion.metodoPago == "TARJETA") {
+                        Text(
+                            text = "Tu donación de $${donacion.monto} CLP fue procesada exitosamente con tarjeta terminada en •••• ${donacion.ultimos4Digitos}."
+                        )
+                        Text(
+                            text = "N° Comprobante: #${donacion.id}\nEstado: ${donacion.estado}\nEnviado a: ${donacion.email}",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "Tu compromiso de donación por $${donacion.monto} CLP quedó registrado (ID: #${donacion.id})."
+                        )
+                        Text(
+                            text = "Completa la transferencia a:\n• BancoEstado Cta Cte: 000-12345678\n• RUT: 65.123.456-7\n• donaciones@corpaliv.cl",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        idDonacionCreada = null
+                        donacionConfirmada = null
                         onVolverClick()
                     }
                 ) {
@@ -120,18 +165,10 @@ fun DonacionesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = "Aportes y Donaciones",
-                        fontWeight = FontWeight.Bold
-                    )
-                },
+                title = { Text("Aportes y Donaciones", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onVolverClick) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Volver al inicio"
-                        )
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Volver al inicio")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -157,62 +194,14 @@ fun DonacionesScreen(
             )
 
             Text(
-                text = "Tu aporte permite financiar talleres, materiales adaptados y herramientas tecnológicas para personas con discapacidades múltiples.",
+                text = "Selecciona el monto y el medio de pago para contribuir directamente a nuestros programas.",
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Tarjeta con datos de transferencia directa
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Datos de Transferencia CORPALIV",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        IconButton(
-                            onClick = {
-                                clipboardManager.setText(
-                                    AnnotatedString("CORPALIV | RUT: 65.123.456-7 | BancoEstado Cta Cte: 000-12345678 | donaciones@corpaliv.cl")
-                                )
-                                Toast.makeText(context, "Datos bancarios copiados", Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copiar datos bancarios"
-                            )
-                        }
-                    }
-                    Text("BancoEstado • Cuenta Corriente N° 000-12345678", fontSize = 13.sp)
-                    Text("RUT: 65.123.456-7 • donaciones@corpaliv.cl", fontSize = 13.sp)
-                }
-            }
+            // Selección de monto
+            Text("1. Monto del aporte (CLP) *", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
 
-            Text(
-                text = "Selecciona o ingresa el monto (CLP) *",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            // Botones rápidos de monto
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -236,9 +225,7 @@ fun DonacionesScreen(
             if (montoSeleccionado == "OTRO") {
                 OutlinedTextField(
                     value = montoPersonalizado,
-                    onValueChange = { soloNumeros ->
-                        montoPersonalizado = soloNumeros.filter { it.isDigit() }
-                    },
+                    onValueChange = { montoPersonalizado = it.filter { c -> c.isDigit() } },
                     label = { Text("Monto en pesos (CLP) *") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -246,6 +233,9 @@ fun DonacionesScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
             }
+
+            // Datos del donante
+            Text("2. Tus datos", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
 
             OutlinedTextField(
                 value = nombreDonante,
@@ -280,14 +270,12 @@ fun DonacionesScreen(
 
             OutlinedTextField(
                 value = telefonoDonante,
-                onValueChange = { soloDigitos ->
-                    telefonoDonante = soloDigitos.filter { it.isDigit() || it == '+' }
-                },
-                label = { Text("Teléfono de contacto (opcional)") },
+                onValueChange = { telefonoDonante = it.filter { c -> c.isDigit() || c == '+' } },
+                label = { Text("Teléfono (opcional)") },
                 isError = mostrarErrorTelefono,
                 supportingText = {
                     if (mostrarErrorTelefono) {
-                        Text("El teléfono debe tener al menos 8 dígitos")
+                        Text("Debe tener al menos 8 dígitos")
                     }
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -295,6 +283,189 @@ fun DonacionesScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp)
             )
+
+            // Selector de método de pago
+            Text("3. Medio de pago *", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilterChip(
+                    selected = metodoPago == "TARJETA",
+                    onClick = { metodoPago = "TARJETA" },
+                    label = { Text("Tarjeta Crédito / Débito") },
+                    leadingIcon = {
+                        Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = metodoPago == "TRANSFERENCIA",
+                    onClick = { metodoPago = "TRANSFERENCIA" },
+                    label = { Text("Transferencia") },
+                    leadingIcon = {
+                        Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Formulario dinámico según medio de pago
+            if (metodoPago == "TARJETA") {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Datos de la Tarjeta",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (marcaTarjeta.isNotEmpty()) {
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(marcaTarjeta, fontWeight = FontWeight.Bold) }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = formatearNumeroTarjeta(tarjetaLimpia),
+                            onValueChange = { input ->
+                                val digitos = input.filter { it.isDigit() }.take(16)
+                                numeroTarjeta = digitos
+                            },
+                            label = { Text("Número de tarjeta (16 dígitos) *") },
+                            placeholder = { Text("4532 0151 1283 0366") },
+                            isError = mostrarErrorTarjeta,
+                            supportingText = {
+                                if (mostrarErrorTarjeta) {
+                                    Text(
+                                        if (tarjetaLimpia.length < 16) "Faltan dígitos (${tarjetaLimpia.length}/16)"
+                                        else "Número de tarjeta inválido"
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        OutlinedTextField(
+                            value = titularTarjeta,
+                            onValueChange = { input ->
+                                titularTarjeta = input.filter { it.isLetter() || it.isWhitespace() }.uppercase()
+                            },
+                            label = { Text("Nombre del titular *") },
+                            placeholder = { Text("JUAN PEREZ") },
+                            isError = mostrarErrorTitular,
+                            supportingText = {
+                                if (mostrarErrorTitular) Text("Ingresa el nombre tal como figura en la tarjeta")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = formatearFechaExpiracion(fechaExpiracion),
+                                onValueChange = { input ->
+                                    fechaExpiracion = input.filter { it.isDigit() }.take(4)
+                                },
+                                label = { Text("Vence (MM/AA) *") },
+                                placeholder = { Text("08/28") },
+                                isError = mostrarErrorFecha,
+                                supportingText = {
+                                    if (mostrarErrorFecha) Text("Fecha inválida o vencida")
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
+                            OutlinedTextField(
+                                value = cvv,
+                                onValueChange = { input ->
+                                    cvv = input.filter { it.isDigit() }.take(4)
+                                },
+                                label = { Text("CVV *") },
+                                placeholder = { Text("123") },
+                                isError = mostrarErrorCvv,
+                                supportingText = {
+                                    if (mostrarErrorCvv) Text("3 o 4 dígitos")
+                                },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Tarjeta datos bancarios
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Datos de Transferencia CORPALIV",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(
+                                        AnnotatedString("CORPALIV | RUT: 65.123.456-7 | BancoEstado Cta Cte: 000-12345678 | donaciones@corpaliv.cl")
+                                    )
+                                    Toast.makeText(context, "Datos bancarios copiados", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copiar datos")
+                            }
+                        }
+                        Text("BancoEstado • Cuenta Corriente N° 000-12345678", fontSize = 13.sp)
+                        Text("RUT: 65.123.456-7 • donaciones@corpaliv.cl", fontSize = 13.sp)
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = mensajeApoyo,
@@ -305,11 +476,7 @@ fun DonacionesScreen(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            AnimatedVisibility(
-                visible = !tieneInternet,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
+            AnimatedVisibility(visible = !tieneInternet, enter = fadeIn(), exit = fadeOut()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -320,11 +487,7 @@ fun DonacionesScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer
-                        )
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                         Text(
                             text = "No se detecta conexión activa a internet.",
                             color = MaterialTheme.colorScheme.onErrorContainer,
@@ -339,40 +502,33 @@ fun DonacionesScreen(
             Button(
                 onClick = {
                     tieneInternet = NetworkUtils.isInternetAvailable(context)
-
                     scope.launch {
                         enviando = true
                         try {
-                            val detalleMensaje = buildString {
-                                append("Monto comprometido: $$montoFinal CLP.")
-                                if (mensajeApoyo.isNotBlank()) {
-                                    append(" Mensaje: ${mensajeApoyo.trim()}")
-                                }
-                            }
-
-                            val nuevaDonacion = SolicitudColaboracionDto(
-                                nombreContacto = nombreDonante.trim(),
-                                rutOOrganizacion = "DONANTE_PARTICULAR",
+                            val nuevaDonacion = DonacionDto(
+                                nombreDonante = nombreDonante.trim(),
                                 email = emailDonante.trim(),
                                 telefono = telefonoDonante.ifBlank { null },
-                                tipoColaboracion = "DONACION",
-                                mensaje = detalleMensaje
+                                monto = montoInt,
+                                metodoPago = metodoPago,
+                                ultimos4Digitos = if (metodoPago == "TARJETA") tarjetaLimpia.takeLast(4) else null,
+                                mensaje = mensajeApoyo.trim().ifBlank { null }
                             )
 
-                            val response = RetrofitClient.vinculacionApi.crearSolicitud(nuevaDonacion)
-                            if (response.isSuccessful) {
-                                idDonacionCreada = response.body()?.id ?: 0L
+                            val response = RetrofitClient.donacionesApi.registrarDonacion(nuevaDonacion)
+                            if (response.isSuccessful && response.body() != null) {
+                                donacionConfirmada = response.body()
                             } else {
                                 Toast.makeText(
                                     context,
-                                    "Error al registrar (${response.code()}): verifica los datos",
+                                    "Error al procesar (${response.code()}): revisa los datos",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
                         } catch (e: Exception) {
                             Toast.makeText(
                                 context,
-                                "Error de red con ms-vinculacion (9092): ${e.localizedMessage}",
+                                "Error de conexión con ms-donaciones (9093): ${e.localizedMessage}",
                                 Toast.LENGTH_LONG
                             ).show()
                         } finally {
@@ -393,15 +549,12 @@ fun DonacionesScreen(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text("Registrando aporte...", fontSize = 15.sp)
+                    Text("Procesando donación...", fontSize = 15.sp)
                 } else {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = null
-                    )
+                    Icon(Icons.Default.Favorite, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Registrar Donación",
+                        text = if (metodoPago == "TARJETA") "Donar $$montoFinal CLP" else "Registrar Compromiso de Aporte",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -418,5 +571,48 @@ fun DonacionesScreen(
                 Text("Volver al Inicio", fontSize = 15.sp)
             }
         }
+    }
+}
+
+// --- FUNCIONES AUXILIARES DE VALIDACIÓN Y FORMATO ---
+
+private fun formatearNumeroTarjeta(digitos: String): String {
+    return digitos.chunked(4).joinToString(" ")
+}
+
+private fun formatearFechaExpiracion(digitos: String): String {
+    return if (digitos.length <= 2) digitos
+    else "${digitos.substring(0, 2)}/${digitos.substring(2)}"
+}
+
+private fun esTarjetaValidaLuhn(numero: String): Boolean {
+    var suma = 0
+    var alternar = false
+    for (i in numero.length - 1 downTo 0) {
+        var n = numero[i].digitToIntOrNull() ?: return false
+        if (alternar) {
+            n *= 2
+            if (n > 9) n -= 9
+        }
+        suma += n
+        alternar = !alternar
+    }
+    return suma % 10 == 0
+}
+
+private fun esFechaExpiracionVigente(mmaa: String): Boolean {
+    if (mmaa.length != 4) return false
+    val mes = mmaa.substring(0, 2).toIntOrNull() ?: return false
+    val anioCorto = mmaa.substring(2, 4).toIntOrNull() ?: return false
+    if (mes !in 1..12) return false
+
+    val calendario = Calendar.getInstance()
+    val anioActual = calendario.get(Calendar.YEAR) % 100
+    val mesActual = calendario.get(Calendar.MONTH) + 1
+
+    return when {
+        anioCorto > anioActual -> true
+        anioCorto == anioActual -> mes >= mesActual
+        else -> false
     }
 }
