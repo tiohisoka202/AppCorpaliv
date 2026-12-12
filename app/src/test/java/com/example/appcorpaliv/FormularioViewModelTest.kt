@@ -1,7 +1,6 @@
 package com.example.appcorpaliv
 
 import android.content.Context
-import android.util.Log
 import com.example.appcorpaliv.data.AppDatabase
 import com.example.appcorpaliv.data.BeneficiarioDao
 import com.example.appcorpaliv.network.RetrofitClient
@@ -12,7 +11,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
-import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +22,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -56,6 +55,8 @@ class FormularioViewModelTest {
         assertEquals("", state.email)
         assertEquals("", state.telefono)
         assertEquals("", state.tipoDiscapacidad)
+        assertFalse(state.guardando)
+        assertNull(state.avisoSincronizacion)
     }
 
     @Test
@@ -156,6 +157,8 @@ class FormularioViewModelTest {
         coVerify(exactly = 1) { mockDao.insertarBeneficiario(any()) }
         coVerify(exactly = 1) { mockApi.crearSolicitud(any()) }
         assertTrue(viewModel.uiState.value.guardadoExitoso)
+        assertFalse(viewModel.uiState.value.guardando)
+        assertNull(viewModel.uiState.value.avisoSincronizacion)
     }
 
     @Test
@@ -164,9 +167,6 @@ class FormularioViewModelTest {
         val mockDb = mockk<AppDatabase>()
         val mockDao = mockk<BeneficiarioDao>()
         val mockApi = mockk<VinculacionApiService>()
-
-        mockkStatic(Log::class)
-        every { Log.e(any(), any()) } returns 0
 
         mockkObject(AppDatabase)
         every { AppDatabase.getDatabase(mockContext) } returns mockDb
@@ -180,12 +180,13 @@ class FormularioViewModelTest {
         viewModel.onNombreChanged("Ana Torres")
         viewModel.onRutChanged("98765432-1")
         viewModel.onEmailChanged("ana@corpaliv.cl")
-        // Dejamos teléfono y discapacidad vacíos para cubrir también las ramas .ifBlank
 
         viewModel.guardarBeneficiario(mockContext)
         advanceUntilIdle()
 
         coVerify(exactly = 1) { mockDao.insertarBeneficiario(any()) }
         assertTrue(viewModel.uiState.value.guardadoExitoso)
+        assertFalse(viewModel.uiState.value.guardando)
+        assertNotNull(viewModel.uiState.value.avisoSincronizacion)
     }
 }
