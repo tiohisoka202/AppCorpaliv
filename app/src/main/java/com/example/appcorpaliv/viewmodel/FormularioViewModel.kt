@@ -1,7 +1,6 @@
 package com.example.appcorpaliv.viewmodel
 
 import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.appcorpaliv.data.AppDatabase
@@ -21,8 +20,7 @@ class FormularioViewModel : ViewModel() {
 
     fun onNombreChanged(nuevoNombre: String) {
         val error = if (nuevoNombre.isBlank()) "El nombre es obligatorio" else null
-        _uiState.update { it.copy(nombre = nuevoNombre, errorNombre = error) }
-        validarFormulario()
+        _uiState.update { recalcular(it.copy(nombre = nuevoNombre, errorNombre = error)) }
     }
 
     fun onRutChanged(nuevoRut: String) {
@@ -31,8 +29,7 @@ class FormularioViewModel : ViewModel() {
             nuevoRut.length < 8 -> "Ingrese un RUT válido"
             else -> null
         }
-        _uiState.update { it.copy(rut = nuevoRut, errorRut = error) }
-        validarFormulario()
+        _uiState.update { recalcular(it.copy(rut = nuevoRut, errorRut = error)) }
     }
 
     fun onEmailChanged(nuevoEmail: String) {
@@ -41,8 +38,7 @@ class FormularioViewModel : ViewModel() {
             !nuevoEmail.contains("@") || !nuevoEmail.contains(".") -> "Formato de correo inválido"
             else -> null
         }
-        _uiState.update { it.copy(email = nuevoEmail, errorEmail = error) }
-        validarFormulario()
+        _uiState.update { recalcular(it.copy(email = nuevoEmail, errorEmail = error)) }
     }
 
     fun onTelefonoChanged(nuevoTelefono: String) {
@@ -57,51 +53,65 @@ class FormularioViewModel : ViewModel() {
         _uiState.update { it.copy(imagenUri = uriString) }
     }
 
-    private fun validarFormulario() {
-        val state = _uiState.value
-        val esValido = state.nombre.isNotBlank() &&
+    fun limpiarEstadoGuardado() {
+        _uiState.update { it.copy(guardando = false, guardadoExitoso = false, avisoSincronizacion = null) }
+    }
+
+    private fun recalcular(state: FormularioState): FormularioState {
+        val valido = state.nombre.isNotBlank() &&
                 state.rut.isNotBlank() &&
                 state.email.isNotBlank() &&
                 state.errorNombre == null &&
                 state.errorRut == null &&
                 state.errorEmail == null
-
-        _uiState.update { it.copy(esValido = esValido) }
+        return state.copy(esValido = valido)
     }
 
     fun guardarBeneficiario(context: Context) {
-        if (_uiState.value.esValido) {
-            viewModelScope.launch {
-                val stateActual = _uiState.value
+        val stateActual = _uiState.value
+        if (!stateActual.esValido || stateActual.guardando) return
 
-                // 1. Persistencia local en Room
-                val db = AppDatabase.getDatabase(context)
-                val nuevoBeneficiario = BeneficiarioEntity(
-                    nombre = stateActual.nombre,
-                    rut = stateActual.rut,
-                    email = stateActual.email,
-                    telefono = stateActual.telefono,
-                    tipoDiscapacidad = stateActual.tipoDiscapacidad,
-                    imagenUri = stateActual.imagenUri
+        viewModelScope.launch {
+            _uiState.update { it.copy(guardando = true, avisoSincronizacion = null) }
+
+            // 1. Persistencia local en Room (SQLite)
+            val db = AppDatabase.getDatabase(context)
+            val nuevoBeneficiario = BeneficiarioEntity(
+                nombre = stateActual.nombre.trim(),
+                rut = stateActual.rut.trim(),
+                email = stateActual.email.trim(),
+                telefono = stateActual.telefono.trim(),
+                tipoDiscapacidad = stateActual.tipoDiscapacidad.trim(),
+                imagenUri = stateActual.imagenUri
+            )
+            db.beneficiarioDao().insertarBeneficiario(nuevoBeneficiario)
+
+            // 2. Sincronización remota con ms-vinculacion (puerto 9092)
+            val aviso = try {
+                val solicitudRemota = SolicitudColaboracionDto(
+                    nombreContacto = stateActual.nombre.trim(),
+                    rutOOrganizacion = stateActual.rut.trim(),
+                    email = stateActual.email.trim(),
+                    telefono = stateActual.telefono.trim().ifBlank { null },
+                    tipoColaboracion = "REGISTRO_BENEFICIARIO",
+                    mensaje = "Apoyo requerido: ${stateActual.tipoDiscapacidad.ifBlank { "No especificado" }}"
                 )
-                db.beneficiarioDao().insertarBeneficiario(nuevoBeneficiario)
-
-                // 2. Sincronización con microservicio ms-vinculacion (puerto 9092)
-                try {
-                    val solicitudRemota = SolicitudColaboracionDto(
-                        nombreContacto = stateActual.nombre,
-                        rutOOrganizacion = stateActual.rut,
-                        email = stateActual.email,
-                        telefono = stateActual.telefono.ifBlank { null },
-                        tipoColaboracion = "REGISTRO_BENEFICIARIO",
-                        mensaje = "Apoyo requerido: ${stateActual.tipoDiscapacidad.ifBlank { "No especificado" }}"
-                    )
-                    RetrofitClient.vinculacionApi.crearSolicitud(solicitudRemota)
-                } catch (e: Exception) {
-                    Log.e("CorpalivAPI", "No se pudo sincronizar con ms-vinculacion: ${e.message}")
+                val response = RetrofitClient.vinculacionApi.crearSolicitud(solicitudRemota)
+                if (!response.isSuccessful) {
+                    "Guardado local en Room. El servidor respondió HTTP ${response.code()}."
+                } else {
+                    null
                 }
+            } catch (e: Exception) {
+                "Guardado local en Room. Sin conexión con ms-vinculacion (${e.localizedMessage ?: "error de red"})."
+            }
 
-                _uiState.update { it.copy(guardadoExitoso = true) }
+            _uiState.update {
+                it.copy(
+                    guardando = false,
+                    guardadoExitoso = true,
+                    avisoSincronizacion = aviso
+                )
             }
         }
     }

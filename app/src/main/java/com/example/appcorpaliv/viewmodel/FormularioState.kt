@@ -8,12 +8,12 @@ data class FormularioState(
     val tipoDiscapacidad: String = "",
     val imagenUri: String? = null,
 
-    // Errores para las validaciones
     val errorNombre: String? = null,
     val errorRut: String? = null,
     val errorEmail: String? = null,
 
-    // Estado general
     val esValido: Boolean = false,
-    val guardadoExitoso: Boolean = false
+    val guardando: Boolean = false,
+    val guardadoExitoso: Boolean = false,
+    val avisoSincronizacion: String? = null
 )
