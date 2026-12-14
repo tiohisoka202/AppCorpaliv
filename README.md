@@ -2,6 +2,10 @@
 
 Aplicación móvil desarrollada en Android para apoyar la gestión de **CORPALIV (Alba Lab)**, permitiendo registrar beneficiarios, recibir solicitudes de alianza de empresas y consultar los servicios e iniciativas disponibles.
 
+## Integrantes
+* Javier Jorquera
+* Vicente Pérez
+
 ## ¿Qué hace la app?
 
 * **Registro de Beneficiarios:** Formulario con validación de datos (nombre, RUT, correo, teléfono) y opción para adjuntar una foto desde la cámara o galería del teléfono.
@@ -14,9 +18,22 @@ Aplicación móvil desarrollada en Android para apoyar la gestión de **CORPALIV
 * **Lenguaje:** Kotlin
 * **Interfaz:** Jetpack Compose
 * **Arquitectura:** MVVM (ViewModel + StateFlow) y Navigation Compose
-* **Conexión a backend:** Retrofit (conectado a los microservicios `ms-vinculacion` y `ms-contenidos`)
+* **Conexión a backend:** Retrofit (conectado a los microservicios `ms-contenidos`, `ms-vinculacion` y `ms-donaciones`)
 * **Base de datos local:** Room (SQLite)
-* **Pruebas:** JUnit 4 y MockK
+* **Pruebas:** JUnit 5 y MockK
+
+## Endpoints usados
+
+### Microservicios propios (Spring Boot)
+* **`ms-contenidos` (puerto `9091`):** `/api/contenidos` (`GET`, `POST`, etc. según controlador)
+* **`ms-vinculacion` (puerto `9092`):** `/api/solicitudes` (`GET`, `POST`, `PUT /{id}/estado`, `DELETE /{id}`)
+* **`ms-donaciones` (puerto `9093`):** `/api/donaciones` (`GET`, `GET /total-recaudado`, `POST`, `PUT /{id}/confirmar`, `DELETE /{id}`)
+
+## Cómo ejecutar el proyecto
+
+1. **Backend (Spring Boot):** Desde la carpeta de cada microservicio (`ms-contenidos`, `ms-vinculacion`, `ms-donaciones`), ejecutar en Windows `.\mvnw.cmd spring-boot:run` (o `./mvnw spring-boot:run` en Linux/macOS).
+2. **Pruebas unitarias del backend:** Ejecutar `.\mvnw.cmd test` en cada microservicio.
+3. **App móvil (Android Studio):** Abrir el proyecto `AppCorpaliv`, sincronizar Gradle y ejecutar en un emulador o dispositivo físico (asegurando que el backend esté activo para consultar las iniciativas y servicios).
 
 ## Estructura del proyecto
 
